@@ -4,7 +4,7 @@ import { num } from "./activity.js";
 import { $, L, S, api, store } from "./core.js";
 import { ask, askText, toast } from "./dialogs.js";
 import { popMenu } from "./history.js";
-import { deleteModel, renderDiag, renderPerf, renderQuality, renderSampling, renderSpec } from "./model_tuning.js";
+import { deleteModel, renderDiag, renderPerf, renderQuality, renderSampling, renderSpec, renderTable } from "./model_tuning.js";
 import { FIT_MARKS, MP, activateModel, choose, fitText, hint, isLive, lock, modelCtx, refreshModelViews, restartNote, unloadModel } from "./models.js";
 import { ctxLabel, fmt, gbs, lastMem, loadCtxMemory, memText, recText } from "./telemetry.js";
 
@@ -37,6 +37,7 @@ export function renderModelDetail() {
         <section class="md-sec md-gpus"><div class="md-sec-head"><h4></h4></div><div class="gpu-mode"></div><div class="gpu-rows"></div><p class="set-hint"></p></section>
         <section class="md-sec md-perf"><div class="md-sec-head"><h4></h4></div><div class="batch-stats"></div><div class="tune-slot"></div><p class="set-hint"></p></section>
         <section class="md-sec md-batch"><div class="md-sec-head"><h4></h4></div><div class="batch-opts"></div><p class="set-hint"></p></section>
+        <section class="md-sec md-table"><div class="md-sec-head"><h4></h4></div><div class="table-opts"></div><p class="set-hint"></p></section>
         <section class="md-sec md-spec"><div class="md-sec-head"><h4></h4></div><div class="spec-opts"></div><div class="spec-stats"></div><p class="set-hint"></p></section>
       </div>
       <div class="md-pane" data-pane="quality">
@@ -123,7 +124,10 @@ export function renderModelDetail() {
   if (p.managed) {
     renderBatch(box.querySelector(".md-batch"), p);
     renderSpec(box.querySelector(".md-spec"), p);
+    if (p.table) renderTable(box.querySelector(".md-table"), p);
+    else box.querySelector(".md-table").remove();
   } else {
+    box.querySelector(".md-table").remove();
     box.querySelector(".md-batch").remove();
     box.querySelector(".md-spec").remove();
   }

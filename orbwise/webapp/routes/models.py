@@ -972,6 +972,22 @@ def register(app: FastAPI, *, cfg, llm, agent, memory, hub, state_file: Path, ba
         await restart_with(name, lambda: llm.set_spec(name, mode, model_progress))
         return {"ok": True, "spec": mode}
 
+    @app.post("/api/models/{name}/table")
+    async def set_model_table(name: str, request: Request):
+        """N-Gramm-Tabelle (Qwen 4): disk = bei Bedarf von der Platte lesen, ram = fest in den Arbeitsspeicher."""
+        from ...llm_router import TABLE_MODES, table_info
+        router_profile(name)
+        mode = str((await request.json()).get("mode", ""))
+        if mode not in TABLE_MODES:
+            raise HTTPException(400, "Bitte disk oder ram")
+        info = table_info(llm.profiles[name].server)
+        if info is None:
+            raise HTTPException(400, T("Das Modell hat keine solche Tabelle.", "The model has no such table."))
+        if mode == "ram" and info["mode"] != "ram" and not info["ok"]:
+            raise HTTPException(400, info["why"])
+        await restart_with(name, lambda: llm.set_table(name, mode, model_progress))
+        return {"ok": True, "table": mode}
+
     @app.get("/api/models/spec/stats")
     async def model_spec_stats():
         """Trefferquote der Vorschläge (laut Log des laufenden llama-server) – zeigt, ob es etwas bringt."""

@@ -188,6 +188,39 @@ export function renderSpec(sec, p) {
       "MTP uses the model's own prediction layers (costs a little VRAM), N-gram repeats passages from the context. "
       + "Both together pay off mostly for coding. It helps less at high temperature or with free text; below a 30 % hit rate better turn it off."));
 }
+// N-Gramm-Tabelle (Qwen 4): bei Bedarf von der Platte lesen oder fest in den RAM laden
+export function renderTable(sec, p) {
+  const t = p.table;
+  sec.querySelector("h4").textContent = L("N-Gramm-Tabelle", "N-gram table");
+  const opts = sec.querySelector(".table-opts");
+  const labels = { disk: L("Von der Platte", "From disk"), ram: L("Im RAM", "In RAM") };
+  choose(opts, ["disk", "ram"].map((mode) => {
+    const na = mode === "ram" && t.mode !== "ram" && !t.ok;
+    return {
+      label: labels[mode], on: t.mode === mode, na, disabled: na || !!MP.data.switching,
+      note: na ? t.why
+        : mode === "disk" ? L("Standard · kaum RAM, liest bei Bedarf", "default · little RAM, reads on demand")
+        : L(`~${fmt(t.gb, 1)} GB RAM · schneller und gleichmäßiger, lädt langsamer`, `~${fmt(t.gb, 1)} GB RAM · faster and steadier, loads slower`),
+      click: async () => {
+        if (mode === t.mode) return;
+        lock(opts);
+        if (p.active) toast(L("Modell-Server startet neu …", "Restarting the model server …"));
+        try {
+          await api("POST", `/api/models/${encodeURIComponent(p.name)}/table`, { mode });
+          toast(mode === "ram" ? L("Tabelle wird in den RAM geladen.", "The table is loaded into RAM.")
+                               : L("Tabelle wird wieder von der Platte gelesen.", "The table is read from disk again."));
+        } catch { /* Meldung kommt von api() */ }
+        refreshModelViews();
+      },
+    };
+  }));
+  hint(sec.querySelector(".set-hint"),
+    L(`Ein Teil des Modells (~${fmt(t.gb, 1)} GB) braucht keinen Grafikspeicher. `, `Part of the model (~${fmt(t.gb, 1)} GB) needs no video memory. `) + restartNote(p),
+    L("Qwen 4 liest seine N-Gramm-Tabelle normalerweise bei Bedarf aus der Datei – das spart RAM, hängt aber an der Platte und am Seiten-Cache. "
+      + "„Im RAM“ lädt das Modell ohne mmap: auf einer RTX 3090 gemessen etwa 13 % schneller. Lohnt sich, wenn genug Arbeitsspeicher frei ist.",
+      "Qwen 4 normally reads its n-gram table from the file on demand – that saves RAM but depends on the disk and the page cache. "
+      + "“In RAM” loads the model without mmap: measured about 13 % faster on an RTX 3090. Worth it when enough RAM is free."));
+}
 export async function renderSampling(sec, p) {
   sec.querySelector("h4").textContent = "Sampling";
   let data;

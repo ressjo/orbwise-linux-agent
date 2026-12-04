@@ -434,6 +434,50 @@ def spec_options(server: ServerConfig | None) -> list[dict]:
     return [{"mode": "off", "ok": True}, mtp, ngram, both]
 
 
+# ---------------------------------------------------------------- N-Gramm-Tabelle (Qwen 4) im RAM statt von der Platte
+# llama.cpp liest große Eingangs-Tabellen (per_layer_token_embd) standardmäßig zeilenweise aus der Datei (--lazy-mode
+# auto). „RAM“ lädt das Modell ohne mmap (--load-mode none): die Tabelle liegt dann fest im Arbeitsspeicher – messbar
+# schneller (RTX 3090: ~134 statt ~118 Token/s) und gleichmäßiger, kostet aber so viel RAM, wie die Tabelle groß ist,
+# und das Laden dauert länger.
+TABLE_MODES = ("disk", "ram")
+_TABLE_FLAGS = re.compile(r"\s+(?:--load-mode|-lm)\s+\S+|\s+--no-mmap\b")
+
+
+def table_mode(command: str) -> str:
+    return "ram" if re.search(r"(?:--load-mode|-lm)\s+none\b|--no-mmap\b", command) else "disk"
+
+
+def _available_ram() -> int:
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def table_info(server: ServerConfig | None) -> dict | None:
+    """Hat das Modell eine Tabelle, die nie in den Grafikspeicher kommt? → {"mode", "gb", "ok", "why"} oder None."""
+    if server is None:
+        return None
+    m = re.search(r"(?:^|\s)(?:-m|--model)\s+(\S+)", server.command)
+    if not m:
+        return None
+    from .llm_memory import host_bytes
+    size = host_bytes(os.path.expanduser(m.group(1)))
+    if not size:
+        return None
+    mode = table_mode(server.command)
+    info = {"mode": mode, "gb": round(size / 1e9, 1), "ok": True}
+    free = _available_ram()
+    if mode == "disk" and free and free < size + 2 * 1024 ** 3:
+        info["ok"] = False
+        info["why"] = T(f"zu wenig freier Arbeitsspeicher (frei {free / 1e9:.1f} GB, nötig ~{size / 1e9 + 2:.1f} GB)",
+                        f"not enough free RAM ({free / 1e9:.1f} GB free, needs ~{size / 1e9 + 2:.1f} GB)")
+    return info
+
+
 def spec_stats(log_text: str) -> dict | None:
     """Trefferquote der Vorschläge aus dem Log des llama-server (letzte Antwort)."""
     hits = re.findall(r"draft acceptance(?: rate)? = ([\d.]+) \(\s*(\d+) accepted /\s*(\d+) generated\)", log_text)
@@ -518,6 +562,9 @@ class LLMRouter:
                     self._apply_spec(name, mode)
                 except LLMError as e:  # z. B. MTP-Datei inzwischen gelöscht
                     log.warning("Spekulatives Decoding für '%s' nicht gesetzt: %s", name, e)
+        for name, mode in (saved.get("ngram_table") or {}).items():
+            if name in self.profiles and mode in TABLE_MODES and self.profiles[name].server:
+                self._apply_table(name, mode)
         self._build_client()
 
     def _retire(self, name: str) -> bool:
@@ -959,6 +1006,32 @@ class LLMRouter:
             raise LLMError(option.get("why") or "nicht möglich")
         await self._reconfigure(name, lambda: self._apply_spec(name, mode), "speculative", mode, progress)
 
+    def _apply_table(self, name: str, mode: str) -> None:
+        """N-Gramm-Tabelle von der Platte lesen (Standard) oder fest in den RAM laden (wirkt beim nächsten Start)."""
+        p = self.profiles[name]
+        if not p.server:
+            raise LLMError(T("Das geht nur bei einem llama-server, den Orbwise startet.",
+                             "This only works for a llama-server Orbwise starts."))
+        command = _TABLE_FLAGS.sub("", p.server.command)
+        if mode == "ram":
+            command += " --load-mode none" if "--load-mode" in _help_text(command, p.server.env or {}) \
+                else " --no-mmap"
+        p.server = p.server.model_copy(update={"command": command})
+        self.servers.pop(name, None)  # neuer Startbefehl
+
+    async def set_table(self, name: str, mode: str, progress: Progress | None = None) -> None:
+        """disk / ram ändern und merken; beim aktiven Profil startet der Server neu."""
+        if name not in self.profiles:
+            raise LLMError(f"Unbekanntes Profil '{name}'")
+        if mode not in TABLE_MODES:
+            raise LLMError(T("Bitte disk oder ram", "Please disk or ram"))
+        info = table_info(self.profiles[name].server)
+        if info is None:
+            raise LLMError(T("Das Modell hat keine solche Tabelle.", "The model has no such table."))
+        if mode == "ram" and info["mode"] != "ram" and not info["ok"]:
+            raise LLMError(info["why"])
+        await self._reconfigure(name, lambda: self._apply_table(name, mode), "ngram_table", mode, progress)
+
     async def _reconfigure(self, name: str, apply, key: str, value, progress: Progress | None) -> None:
         """Startoptionen eines Profils ändern und merken (state.json[key]); beim aktiven Profil wird ein eigener
         Server neu gestartet."""
@@ -1109,13 +1182,13 @@ class LLMRouter:
         if not p.server:
             return {"kv": None, "kv_settable": False, "kv_options": [], "ubatch": None, "ubatch_settable": False,
                     "spec": "off", "spec_options": spec_options(None), "gpu_split": None, "gpu_split_settable": False,
-                    "moe_layers": 0}
+                    "moe_layers": 0, "table": None}
         return {"kv": cache_type(p.server.command, p.server.env), "kv_settable": True,
                 "kv_options": kv_types(p.server.command, p.server.env),
                 "ubatch": ubatch_of(p.server.command), "ubatch_settable": True,
                 "spec": spec_mode(p.server.command), "spec_options": spec_options(p.server),
                 "gpu_split": gpu_split_of(p.server.command), "gpu_split_settable": True,
-                "moe_layers": moe_layers_of(p.server.command)}
+                "moe_layers": moe_layers_of(p.server.command), "table": table_info(p.server)}
 
     async def close(self) -> None:
         for server in self.servers.values():

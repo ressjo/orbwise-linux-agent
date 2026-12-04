@@ -271,7 +271,10 @@ Only for models Orbwise starts itself (not for external servers).
 About 13 GB of the 36 GB Q4_K_M file is an n-gram table (`per_layer_token_embd`). llama.cpp keeps it out of video
 memory and reads it from disk on demand, so only about 22 GB go onto the GPU. Orbwise leaves the table out when it
 picks context size, expert offloading (`--n-cpu-moe`) and the VRAM shown for a model. It needs a recent llama.cpp
-(with Qwen 4 support) – update it under **Models** if the model does not start. Before the download, the quant list
+(with Qwen 4 support) – update it under **Models** if the model does not start. **Models → Performance → N-gram
+table** can load the table into RAM instead (`--load-mode none`, i.e. without mmap): measured about 13 % faster and
+steadier on an RTX 3090, but it needs as much free RAM as the table is large and loading takes longer. Orbwise only
+offers it when enough RAM is free. Before the download, the quant list
 of a Hugging Face repo still shows the full file size.
 
 ### API server for other programs (OpenAI compatible)

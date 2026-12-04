@@ -197,3 +197,44 @@ def test_auto_needs_a_known_gpu(tmp_path, cfg, monkeypatch):
         r = client.post("/api/models/big/moe", json={"mode": "auto"})
         assert r.status_code == 400 and "nicht erkannt" in r.json()["detail"]
         assert client.post("/api/models/big/moe", json={"mode": "manual", "n": 2}).json()["n"] == 2
+
+
+def test_ngram_table_can_go_into_ram(tmp_path, monkeypatch):
+    """Qwen 4: Tabelle von der Platte (Standard) oder fest im RAM (--load-mode none); wird gemerkt."""
+    model = write_gguf(tmp_path / "Q4-Q4_K_M.gguf", table=int(2 * GIB))
+    plain = write_gguf(tmp_path / "plain-Q4_K_M.gguf")
+    monkeypatch.setattr(llamacpp, "server_help", lambda *a, **k: "-lm, --load-mode MODE\n--lazy-mode MODE")
+    monkeypatch.setattr(router_mod, "_available_ram", lambda: 64 * GIB)
+    state = tmp_path / "state.json"
+
+    def make():
+        cfg = LLMConfig(profiles={
+            "q4": ProfileConfig(backend="openai", base_url="http://127.0.0.1:8099/v1", model="q4",
+                                server=ServerConfig(command=f"llama-server -m {model} -ngl 99 -c 8192")),
+            "plain": ProfileConfig(backend="openai", base_url="http://127.0.0.1:8098/v1", model="p",
+                                   server=ServerConfig(command=f"llama-server -m {plain} -ngl 99"))}, active="plain")
+        return LLMRouter(cfg, state_path=state)
+
+    r = make()
+    info = {p["name"]: p["table"] for p in r.describe()}
+    assert info["plain"] is None and info["q4"]["mode"] == "disk" and info["q4"]["ok"] and info["q4"]["gb"] == 2.1
+    run = __import__("asyncio").run
+    run(r.set_table("q4", "ram"))
+    assert r.profiles["q4"].server.command.endswith("-c 8192 --load-mode none")
+    assert json.loads(state.read_text())["ngram_table"] == {"q4": "ram"}
+    again = make()
+    assert again.profiles["q4"].server.command.endswith("--load-mode none")
+    run(again.set_table("q4", "disk"))
+    assert again.profiles["q4"].server.command == f"llama-server -m {model} -ngl 99 -c 8192"
+    # älterer Build ohne --load-mode: --no-mmap; zu wenig RAM: nicht möglich
+    monkeypatch.setattr(llamacpp, "server_help", lambda *a, **k: "--no-mmap")
+    run(again.set_table("q4", "ram"))
+    assert again.profiles["q4"].server.command.endswith(" --no-mmap")
+    run(again.set_table("q4", "disk"))
+    monkeypatch.setattr(router_mod, "_available_ram", lambda: 3 * GIB)
+    t = {p["name"]: p["table"] for p in again.describe()}["q4"]
+    assert not t["ok"] and "Arbeitsspeicher" in t["why"]
+    with pytest.raises(Exception, match="Arbeitsspeicher"):
+        run(again.set_table("q4", "ram"))
+    with pytest.raises(Exception, match="keine solche"):
+        run(again.set_table("plain", "ram"))
