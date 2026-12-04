@@ -350,8 +350,10 @@ def ubatch_of(command: str) -> int:
 # Das Modell schlägt mehrere Token auf einmal vor, der Server prüft sie in einem Durchgang – bei einem einzelnen
 # Nutzer (Grafikkarte wartet meist auf den Speicher) fast gratis. MTP: eigene Vorhersage-Schichten des Modells (im
 # GGUF als <arch>.nextn_predict_layers oder als Beidatei mtp-*.gguf). N-Gramm: wiederholt Stellen, die schon im
-# Kontext stehen (Code, Werkzeug-Aufrufe) – geht mit jedem Modell, kostet keinen Grafikspeicher.
-SPEC_MODES = ("off", "mtp", "ngram")
+# Kontext stehen (Code, Werkzeug-Aufrufe) – geht mit jedem Modell, kostet keinen Grafikspeicher. Beides zusammen
+# (--spec-type draft-mtp,ngram-mod): lohnt beim Code-Bearbeiten stark, bei freiem Text kostet N-Gramm etwas Tempo.
+SPEC_MODES = ("off", "mtp", "ngram", "both")
+MTP_DRAFT = 2  # Vorschläge je Schritt: 1–2 sind bei MTP am schnellsten (Qwen 4: ~1,3×), 3 bremst schon wieder
 _SPEC_FLAGS = re.compile(r"\s+(?:--spec-type|--spec-draft-model|-md|--model-draft|--spec-draft-n-max)\s+\S+|\s+--spec-default\b")
 _mtp_cache: dict[tuple, dict] = {}
 
@@ -360,7 +362,9 @@ def spec_support(command: str, env: dict) -> dict:
     """Was kann dieser llama-server? Laut --help: --spec-type mit draft-mtp bzw. ngram-mod."""
     text = _help_text(command, env)
     return {"mtp": "draft-mtp" in text, "ngram": "ngram-mod" in text or "--spec-default" in text,
-            "default_flag": "--spec-default" in text, "known": bool(text)}
+            "default_flag": "--spec-default" in text, "known": bool(text),
+            "combine": "draft-mtp" in text and "ngram-mod" in text and "comma-separated list" in text,
+            "draft_n": "--spec-draft-n-max" in text}
 
 
 def find_mtp(gguf: Path) -> Path | None:
@@ -399,7 +403,7 @@ def mtp_source(command: str) -> dict:
 
 def spec_mode(command: str) -> str:
     if "draft-mtp" in command:
-        return "mtp"
+        return "both" if re.search(r"--spec-type\s+\S*ngram", command) else "mtp"
     if "--spec-default" in command or re.search(r"--spec-type\s+ngram", command):
         return "ngram"
     return "off"
@@ -410,7 +414,7 @@ def spec_options(server: ServerConfig | None) -> list[dict]:
     if server is None:
         why = T("nur bei einem llama-server, den Orbwise startet", "only for a llama-server Orbwise starts")
         return [{"mode": "off", "ok": True}, {"mode": "mtp", "ok": False, "why": why},
-                {"mode": "ngram", "ok": False, "why": why}]
+                {"mode": "ngram", "ok": False, "why": why}, {"mode": "both", "ok": False, "why": why}]
     sup = spec_support(server.command, server.env or {})
     old = T("dieser llama.cpp-Build kann das noch nicht – unter Modelle aktualisieren",
             "this llama.cpp build can't do this yet – update it under Models")
@@ -424,7 +428,10 @@ def spec_options(server: ServerConfig | None) -> list[dict]:
     ngram = {"mode": "ngram", "ok": sup["ngram"]}
     if not sup["ngram"]:
         ngram["why"] = old
-    return [{"mode": "off", "ok": True}, mtp, ngram]
+    both = {"mode": "both", "ok": mtp["ok"] and ngram["ok"] and sup.get("combine", False)}
+    if not both["ok"]:
+        both["why"] = mtp.get("why") or ngram.get("why") or old
+    return [{"mode": "off", "ok": True}, mtp, ngram, both]
 
 
 def spec_stats(log_text: str) -> dict | None:
@@ -926,13 +933,15 @@ class LLMRouter:
             raise LLMError(T("Spekulatives Decoding geht nur bei einem llama-server, den Orbwise startet.",
                              "Speculative decoding only works for a llama-server Orbwise starts."))
         command = _SPEC_FLAGS.sub("", p.server.command)
-        if mode == "mtp":
+        if mode in ("mtp", "both"):
             src = mtp_source(command)
             if not src["layers"] and not src["sidecar"]:
                 raise LLMError(T("Das Modell hat keine MTP-Schichten.", "The model has no MTP layers."))
-            command += " --spec-type draft-mtp"
+            command += " --spec-type draft-mtp" + (",ngram-mod" if mode == "both" else "")
             if not src["layers"] and src["sidecar"]:
                 command += f" --spec-draft-model {shlex.quote(src['sidecar'])}"
+            if spec_support(command, p.server.env or {}).get("draft_n"):
+                command += f" --spec-draft-n-max {MTP_DRAFT}"
         elif mode == "ngram":
             command += " --spec-default" if spec_support(command, p.server.env or {})["default_flag"] \
                 else " --spec-type ngram-mod"
@@ -940,11 +949,11 @@ class LLMRouter:
         self.servers.pop(name, None)  # neuer Startbefehl
 
     async def set_spec(self, name: str, mode: str, progress: Progress | None = None) -> None:
-        """off / mtp / ngram ändern und merken; beim aktiven Profil startet der Server neu."""
+        """off / mtp / ngram / both ändern und merken; beim aktiven Profil startet der Server neu."""
         if name not in self.profiles:
             raise LLMError(f"Unbekanntes Profil '{name}'")
         if mode not in SPEC_MODES:
-            raise LLMError(T("Bitte off, mtp oder ngram", "Please off, mtp or ngram"))
+            raise LLMError(T("Bitte off, mtp, ngram oder both", "Please off, mtp, ngram or both"))
         option = next(o for o in spec_options(self.profiles[name].server) if o["mode"] == mode)
         if not option["ok"]:
             raise LLMError(option.get("why") or "nicht möglich")

@@ -84,6 +84,32 @@ def test_mtp_sidecar_file(tmp_path, monkeypatch):
         f"--spec-type draft-mtp --spec-draft-model {tmp_path}/mtp-Qwen3.6-27B-UD-Q4_K_XL.gguf")
 
 
+COMBO_HELP = ("--spec-type none,draft-simple,draft-mtp,ngram-simple,ngram-mod   comma-separated list of types of "
+              "speculative decoding to use (default: none)\n--spec-draft-n-max N\n--spec-default\n")
+
+
+def test_mtp_and_ngram_together(tmp_path, monkeypatch):
+    """Qwen 4 u. a.: MTP und N-Gramm zusammen (--spec-type draft-mtp,ngram-mod), MTP mit 2 Vorschlägen je Schritt."""
+    model = tmp_path / "Qwen4-35B-A3B-Q4_K_M.gguf"
+    write_gguf(model, {"qwen4.block_count": 40})
+    write_gguf(tmp_path / "mtp-Qwen4-35B-A3B-Q4_K_M.gguf", {"qwen4.nextn_predict_layers": 1})
+    monkeypatch.setattr(llamacpp, "server_help", lambda *a, **k: COMBO_HELP)
+    r = router(tmp_path, f"llama-server -m {model} -c 4096", f"llama-server -m {model} -c 4096")
+    assert options(r)["mtp"]["both"]["ok"]
+    run(r.set_spec("mtp", "both"))
+    cmd = r.profiles["mtp"].server.command
+    assert cmd.endswith(f"--spec-type draft-mtp,ngram-mod --spec-draft-model {tmp_path}/mtp-Qwen4-35B-A3B-Q4_K_M.gguf "
+                        "--spec-draft-n-max 2")
+    assert {p["name"]: p["spec"] for p in r.describe()}["mtp"] == "both"
+    run(r.set_spec("mtp", "mtp"))  # Umschalten ersetzt die alten Angaben
+    cmd = r.profiles["mtp"].server.command
+    assert cmd.count("--spec-type") == 1 and "ngram-mod" not in cmd and cmd.endswith("--spec-draft-n-max 2")
+    # Build ohne Kombination: „beides“ geht nicht, einzeln schon
+    monkeypatch.setattr(llamacpp, "server_help", lambda *a, **k: NEW_HELP)
+    opts = options(r)["mtp"]
+    assert opts["mtp"]["ok"] and opts["ngram"]["ok"] and not opts["both"]["ok"] and opts["both"]["why"]
+
+
 def test_sidecars_are_not_models_and_get_downloaded():
     assert is_sidecar("mtp-Qwen3.6-27B-Q8_0.gguf") and is_sidecar("sub/mmproj-F16.gguf")
     assert not is_sidecar("Qwen3.6-27B-Q4_K_M.gguf")

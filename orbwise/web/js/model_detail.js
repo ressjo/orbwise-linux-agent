@@ -86,7 +86,7 @@ export function renderModelDetail() {
     [L("Kontext", "Context"), p.num_ctx ? ctxLabel(modelCtx(p, "tools")) + (p.ctx_coding ? ` · Coding ${ctxLabel(p.ctx_coding)}` : "") : null],
     [L("KV-Cache", "KV cache"), p.kv || null],
     [L("Batch", "Batch"), p.ubatch && p.ubatch !== 512 ? String(p.ubatch) : null],
-    [L("Beschleunigung", "Speed-up"), p.spec && p.spec !== "off" ? (p.spec === "mtp" ? "MTP" : L("N-Gramm", "N-gram"))
+    [L("Beschleunigung", "Speed-up"), p.spec && p.spec !== "off" ? ({ mtp: "MTP", both: L("MTP + N-Gramm", "MTP + N-gram") }[p.spec] || L("N-Gramm", "N-gram"))
       : (p.spec_options || []).some((o) => o.mode === "mtp" && o.ok) ? L("MTP möglich", "MTP available") : null],
     [L("Bilder", "Images"), p.vision === undefined ? null : p.vision ? L("ja (Bildmodul)", "yes (vision module)") : L("nein", "no")],
   ];

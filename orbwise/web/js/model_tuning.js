@@ -149,13 +149,14 @@ export function renderQuality(sec, p) {
 export function renderSpec(sec, p) {
   sec.querySelector("h4").textContent = L("Schneller antworten (spekulatives Decoding)", "Faster answers (speculative decoding)");
   const opts = sec.querySelector(".spec-opts");
-  const labels = { off: L("Aus", "Off"), mtp: "MTP", ngram: L("N-Gramm", "N-gram") };
+  const labels = { off: L("Aus", "Off"), mtp: "MTP", ngram: L("N-Gramm", "N-gram"), both: L("MTP + N-Gramm", "MTP + N-gram") };
   choose(opts, (p.spec_options || []).map((o) => ({
     label: labels[o.mode] || o.mode, on: o.mode === (p.spec || "off"), na: !o.ok, disabled: !o.ok || !!MP.data.switching,
     note: !o.ok ? o.why
       : o.mode === "off" ? L("Standard", "default")
       : o.mode === "mtp" ? (o.layers ? L("im Modell eingebaut · ~1,5–3× schneller", "built into the model · ~1.5–3× faster")
                                      : L("MTP-Datei neben dem Modell · ~1,5–3× schneller", "MTP file next to the model · ~1.5–3× faster"))
+      : o.mode === "both" ? L("am schnellsten beim Code-Bearbeiten · bei freiem Text etwas langsamer als MTP", "fastest for editing code · a bit slower than MTP on free text")
       : L("für Code und Wiederholungen · kein Extra-Speicher", "for code and repetition · no extra memory"),
     click: async () => {
       if (o.mode === (p.spec || "off")) return;
@@ -183,9 +184,9 @@ export function renderSpec(sec, p) {
   hint(sec.querySelector(".set-hint"),
     L("Schlägt mehrere Token auf einmal vor – gleiche Antwort, nur schneller. ", "Proposes several tokens at once – same answer, just faster. ") + restartNote(p),
     L("MTP nutzt eigene Vorhersage-Schichten des Modells (kostet etwas Grafikspeicher), N-Gramm wiederholt Stellen aus dem Kontext. "
-      + "Bei hoher Temperatur oder freiem Text bringt es weniger; unter 30 % Trefferquote lieber aus.",
+      + "Beides zusammen lohnt vor allem beim Coding. Bei hoher Temperatur oder freiem Text bringt es weniger; unter 30 % Trefferquote lieber aus.",
       "MTP uses the model's own prediction layers (costs a little VRAM), N-gram repeats passages from the context. "
-      + "It helps less at high temperature or with free text; below a 30 % hit rate better turn it off."));
+      + "Both together pay off mostly for coding. It helps less at high temperature or with free text; below a 30 % hit rate better turn it off."));
 }
 export async function renderSampling(sec, p) {
   sec.querySelector("h4").textContent = "Sampling";

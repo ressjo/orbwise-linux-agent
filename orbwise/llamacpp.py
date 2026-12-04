@@ -702,8 +702,8 @@ def label_for(path: Path) -> str:
 def pick_context(gguf: Path, extra_bytes: int, vram_gb: float, gpus: int = 1) -> tuple[int, bool]:
     """(Kontextgröße, Embeddings lieber auf der CPU?) – die größte Stufe, bei der Modell + KV-Cache + Bildmodul +
     ~1 GB Puffer je Grafikkarte in den (gemeinsamen) Grafikspeicher passen und die das Modell kennt."""
-    from .llm_memory import estimate_from_gguf, gguf_metadata
-    model = sum(p.stat().st_size for p in shards(gguf) if p.exists())
+    from .llm_memory import estimate_from_gguf, gguf_metadata, host_bytes
+    model = sum(p.stat().st_size for p in shards(gguf) if p.exists()) - host_bytes(str(gguf))
     if vram_gb <= 0:
         return 8192, False
     budget = vram_gb * 1024 ** 3 * 0.95 - max(1, gpus) * 1024 ** 3 - extra_bytes
@@ -747,7 +747,7 @@ def pick_moe(gguf: Path, ctx: int, vram_gb: float, gpus: int = 1, extra_bytes: i
     base = re.sub(r"\s+(?:--n-cpu-moe|-ncmoe)\s+\d+", "", command)  # KV-Stufe aus dem Befehl, ohne alte Auslagerung
     est = estimate_from_gguf(str(gguf), ctx, base)
     kv = est["kv_vram"] if est else ctx * 160 * 1024
-    need = layout["total"] + kv - budget
+    need = layout["total"] - layout.get("host", 0) + kv - budget
     if need <= 0:
         return 0
     moved = 0
@@ -911,6 +911,7 @@ def find_mmproj(directory: Path) -> Path | None:
 def scan(cfg, profiles: dict, vram_gb: float = 0.0, depth: int = 3) -> list[dict]:
     """GGUF-Dateien in models_dir: je Modell eine Zeile (geteilte Dateien zusammengefasst, Bildmodul dazu), mit dem
     Profil, das sie schon nutzt."""
+    from .llm_memory import host_bytes
     from .models import Preset, fit, is_sidecar, need_gb
     base = models_dir(cfg)
     if not base.is_dir():
@@ -927,7 +928,7 @@ def scan(cfg, profiles: dict, vram_gb: float = 0.0, depth: int = 3) -> list[dict
         parts = shards(path)
         if not all(p.exists() for p in parts):
             continue  # geteilte Datei unvollständig
-        size = sum(p.stat().st_size for p in parts) / 1e9
+        size = (sum(p.stat().st_size for p in parts) - host_bytes(str(path))) / 1e9  # ohne N-Gramm-Tabelle u. Ä.
         mmproj = find_mmproj(path.parent)
         extra = mmproj.stat().st_size / 1e9 if mmproj else 0
         p = Preset(str(path), label_for(path), round(size, 1), need_gb(size + extra), "", "")

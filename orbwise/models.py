@@ -39,6 +39,11 @@ PRESETS: list[Preset] = [
            "noticeably smarter – recommended for 12–16 GB"),
     Preset("hf.co/unsloth/Qwen3-30B-A3B-GGUF:Q4_K_M", "Qwen 3 30B-A3B (MoE)", 18.6, 20,
            "sehr schnell dank MoE; mit 16 GB teilweise im RAM", "very fast thanks to MoE; partly in RAM with 16 GB"),
+    # Qwen 4 35B-A3B: 36 GB Download, davon ~13 GB N-Gramm-Tabelle, die von der Platte gelesen wird und keinen
+    # Grafikspeicher braucht – auf der Karte landen ~22 GB. MTP-Kopf liegt im Repo (mtp-*.gguf).
+    Preset("hf.co/ggml-org/Qwen4-35B-A3B-GGUF:Q4_K_M", "Qwen 4 35B-A3B (MoE)", 36.0, 24,
+           "neuestes Qwen, sehr schnell (MTP); mit 16 GB teilweise im RAM · 36 GB Download",
+           "newest Qwen, very fast (MTP); partly in RAM with 16 GB · 36 GB download"),
     Preset("hf.co/unsloth/Qwen3-32B-GGUF:Q4_K_M", "Qwen 3 32B", 19.8, 24, "stark, braucht 24 GB", "strong, needs 24 GB"),
     Preset("hf.co/unsloth/gpt-oss-20b-GGUF:Q4_K_M", "gpt-oss 20B (OpenAI)", 11.6, 16,
            "starkes Tool-Calling, denkt immer ein wenig", "strong tool calling, always reasons a little"),
@@ -98,6 +103,8 @@ def slug(tag: str) -> str:
 def recommend(vram_gb: float) -> str:
     def tag(part: str) -> str:
         return next(p.tag for p in PRESETS if part in p.tag)
+    if vram_gb >= 24:
+        return tag("Qwen4-35B-A3B")
     if vram_gb >= 22:
         return tag("Qwen3-30B-A3B")
     if vram_gb >= 12:

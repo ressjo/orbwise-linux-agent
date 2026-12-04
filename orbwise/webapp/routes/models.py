@@ -23,6 +23,7 @@ from fastapi import FastAPI, HTTPException, Request
 from ... import metrics
 from ...lang import T
 from ...llm import LLMError
+from ...llm_memory import host_bytes
 from ...llm_router import LLMRouter
 
 log = logging.getLogger(__name__)
@@ -71,7 +72,8 @@ def register(app: FastAPI, *, cfg, llm, agent, memory, hub, state_file: Path, ba
                 p["quant"] = q.group(1) if q else None
             p["size_gb"] = round(size / 1e9, 1) if size else None
             if size:
-                p["vram_gb"] = mdl.need_gb(round(size / 1e9, 1))
+                host = await asyncio.to_thread(host_bytes, weights[0]) if weights else 0  # N-Gramm-Tabelle u. Ä.
+                p["vram_gb"] = mdl.need_gb(round((size - host) / 1e9, 1))
                 p["fit"] = mdl.fit_need(p["vram_gb"], gpu["vram_gb"]) if gpu["vram_gb"] else None
             if server_of(p["name"]) and files:
                 p["moe"] = moe_info(p["name"], weights)
@@ -958,12 +960,12 @@ def register(app: FastAPI, *, cfg, llm, agent, memory, hub, state_file: Path, ba
 
     @app.post("/api/models/{name}/spec")
     async def set_model_spec(name: str, request: Request):
-        """Spekulatives Decoding: off / mtp (eigene Vorhersage-Schichten des Modells) / ngram – schneller antworten."""
+        """Spekulatives Decoding: off / mtp (eigene Vorhersage-Schichten des Modells) / ngram / both – schneller antworten."""
         from ...llm_router import SPEC_MODES, spec_options
         router_profile(name)
         mode = str((await request.json()).get("mode", ""))
         if mode not in SPEC_MODES:
-            raise HTTPException(400, "Bitte off, mtp oder ngram")
+            raise HTTPException(400, "Bitte off, mtp, ngram oder both")
         option = next(o for o in spec_options(llm.profiles[name].server) if o["mode"] == mode)
         if not option["ok"]:
             raise HTTPException(400, option.get("why") or "nicht möglich")

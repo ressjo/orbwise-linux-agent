@@ -191,16 +191,21 @@ def gguf_metadata(path: str, wanted: tuple[str, ...] = (".block_count", ".attent
 
 
 _EXPERT_TENSOR = re.compile(r"^blk\.(\d+)\.ffn_\w*_exps\.")  # MoE-Experten (nicht die geteilten *_shexp)
+# Tensoren, die llama.cpp immer im RAM lässt (Eingangsschicht) und bei Bedarf zeilenweise von der Platte liest
+# (--lazy-mode): die N-Gramm-Tabelle von Qwen 4 („engram“, 13 GB bei Q4_K_M), die Pro-Schicht-Embeddings von Gemma 3n.
+# Sie brauchen keinen Grafikspeicher.
+_HOST_TENSOR = re.compile(r"^per_layer_token_embd\.")
 
 
 def gguf_layout(paths: list[str]) -> dict:
     """Aufbau eines Modells aus der Tensor-Tabelle seiner GGUF-Datei(en): Schichten, Zahl der Experten, Bytes der
     Experten-Gewichte je Schicht und Gesamtgröße. Für MoE-Modelle: was --n-cpu-moe N in den RAM legt.
-    → {"layers", "experts", "expert_bytes": [je Schicht], "total"} (experts 0 = kein MoE)."""
+    → {"layers", "experts", "expert_bytes": [je Schicht], "total", "host"} (experts 0 = kein MoE; host = Bytes, die
+    nie in den Grafikspeicher kommen)."""
     import os
     import struct
 
-    layers = experts = total = 0
+    layers = experts = total = host = 0
     per_layer: dict[int, int] = {}
     for path in paths:
         size = os.path.getsize(path)
@@ -253,7 +258,9 @@ def gguf_layout(paths: list[str]) -> dict:
             m = _EXPERT_TENSOR.match(name)
             if m:
                 per_layer[int(m.group(1))] = per_layer.get(int(m.group(1)), 0) + max(0, end - offset)
-    return {"layers": layers, "experts": experts if per_layer else 0, "total": total,
+            elif _HOST_TENSOR.match(name):
+                host += max(0, end - offset)
+    return {"layers": layers, "experts": experts if per_layer else 0, "total": total, "host": host,
             "expert_bytes": [per_layer.get(i, 0) for i in range(layers)] if per_layer else []}
 
 
@@ -291,8 +298,11 @@ def estimate_from_gguf(path: str, ctx: int, command: str = "", env: dict | None 
     import os
 
     try:
+        from pathlib import Path
+
+        from .llamacpp import shards
         meta = gguf_metadata(path)
-        size = os.path.getsize(path)
+        size = sum(os.path.getsize(p) for p in shards(Path(path)) if p.exists()) or os.path.getsize(path)
     except (OSError, ValueError, Exception):  # noqa: BLE001 – ungewöhnliche Datei: keine Schätzung
         return None
     per_token = kv_per_token_from_info(meta, cache_bytes(command, env or {}))
@@ -304,12 +314,33 @@ def estimate_from_gguf(path: str, ctx: int, command: str = "", env: dict | None 
     layers = next((v for k, v in meta.items() if k.endswith(".block_count")), 0)
     share = 1.0 if not ngl or not layers else min(1.0, int(ngl[-1]) / layers)
     train = next((v for k, v in meta.items() if k.endswith(".context_length")), None)
+    host = host_bytes(path)  # N-Gramm-Tabelle u. Ä.: bleibt im RAM bzw. auf der Platte
+    size = max(0, size - host)
     model_vram, model_ram = int(size * share), int(size * (1 - share))
     moved = experts_in_ram(path, moe_layers_of(command))  # --n-cpu-moe: Experten der ersten N Schichten im RAM
     model_vram, model_ram = max(0, model_vram - moved), model_ram + min(moved, model_vram)
     return {"ctx": ctx, "ctx_train": train, "kv_per_token": per_token, "source": "estimate",
             "kv_vram": 0 if kv_in_ram else int(kv * share), "kv_ram": kv if kv_in_ram else int(kv * (1 - share)),
-            "model_vram": model_vram, "model_ram": model_ram, "model_ram_offload": model_ram}
+            "model_vram": model_vram, "model_ram": model_ram, "model_ram_offload": model_ram, "model_host": host}
+
+
+_host_cache: dict[tuple, int] = {}
+
+
+def host_bytes(path: str) -> int:
+    """Bytes eines Modells (alle Teile), die llama.cpp nie in den Grafikspeicher legt (siehe _HOST_TENSOR)."""
+    import os
+    from pathlib import Path
+
+    from .llamacpp import shards
+    try:
+        parts = [str(p) for p in shards(Path(path)) if p.exists()] or [path]
+        key = tuple((p, os.path.getmtime(p), os.path.getsize(p)) for p in parts)
+        if key not in _host_cache:
+            _host_cache[key] = gguf_layout(parts).get("host", 0)
+        return _host_cache[key]
+    except (OSError, ValueError, KeyError, Exception):  # noqa: BLE001 – ungewöhnliche Datei: nichts abziehen
+        return 0
 
 
 def experts_in_ram(path: str, n: int) -> int:

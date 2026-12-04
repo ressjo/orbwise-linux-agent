@@ -255,14 +255,24 @@ with **Test context**, which reads a full window and reports tokens/s. llama.cpp
 
 **Models → Performance → Faster answers** lets llama.cpp models propose several tokens at once, which the server then verifies in a
 single pass – the answer stays the same, it just arrives sooner. **MTP** uses the model's own multi-token-prediction
-layers (GLM-4.5, DeepSeek-V3, Qwen3.5/3.6 and others – either inside the GGUF as `nextn_predict_layers` or as an
+layers (GLM-4.5, DeepSeek-V3, Qwen3.5/3.6, Qwen 4 and others – either inside the GGUF as `nextn_predict_layers` or as an
 `mtp-*.gguf` file next to it, which Orbwise downloads together with the model) and costs a little VRAM; **n-gram**
-repeats passages already in the context (code, tool calls) and works with any model at no memory cost. Orbwise only
+repeats passages already in the context (code, tool calls) and works with any model at no memory cost. **MTP +
+n-gram** runs both (`--spec-type draft-mtp,ngram-mod`): much faster when editing code, a little slower than MTP alone
+on free text. MTP proposes two tokens per step (`--spec-draft-n-max 2`), which measured fastest. Orbwise only
 offers what both the model and the llama.cpp build support (`--spec-type` in `llama-server --help`; otherwise it
 suggests updating llama.cpp) and shows the hit rate from the server log – below ~30 % it is better switched off.
 Only for models Orbwise starts itself (not for external servers).
 
 </details>
+
+### Qwen 4 35B-A3B
+
+About 13 GB of the 36 GB Q4_K_M file is an n-gram table (`per_layer_token_embd`). llama.cpp keeps it out of video
+memory and reads it from disk on demand, so only about 22 GB go onto the GPU. Orbwise leaves the table out when it
+picks context size, expert offloading (`--n-cpu-moe`) and the VRAM shown for a model. It needs a recent llama.cpp
+(with Qwen 4 support) – update it under **Models** if the model does not start. Before the download, the quant list
+of a Hugging Face repo still shows the full file size.
 
 ### API server for other programs (OpenAI compatible)
 

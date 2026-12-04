@@ -27,6 +27,10 @@ All notable changes to this project are documented here. The format follows
   (ignored when still present).
 
 ### Added
+- **Qwen 4 35B-A3B** as a preset (recommended from 24 GB VRAM). Its n-gram table (`per_layer_token_embd`, ~13 GB)
+  stays on disk/RAM: context size, `--n-cpu-moe` and the VRAM estimate no longer count it.
+- **Speculative decoding "MTP + n-gram"** (`--spec-type draft-mtp,ngram-mod`) when the llama.cpp build can combine
+  them; MTP now proposes two tokens per step (`--spec-draft-n-max 2`).
 - **Private chat** (ghost button next to *New chat*, Tools mode): kept in RAM only – no chat file, no journal, no
   search index, no new facts – and gone as soon as you leave it, together with its attachments. The memory can
   still be read there. See `docs/memory.md`.

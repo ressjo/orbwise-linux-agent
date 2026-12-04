@@ -20,7 +20,7 @@ def test_presets_are_hugging_face_gguf():
 
 def test_recommend_and_fit(tmp_path):
     assert mdl.recommend(16) == Q14 and mdl.recommend(8) == Q8
-    assert "30B-A3B" in mdl.recommend(24) and "Qwen3-4B" in mdl.recommend(0)
+    assert "Qwen4-35B-A3B" in mdl.recommend(24) and "30B-A3B" in mdl.recommend(22) and "Qwen3-4B" in mdl.recommend(0)
     p14 = mdl.BY_TAG[Q14]
     assert mdl.fit(p14, 16) == "ok" and mdl.fit(p14, 9) == "tight" and mdl.fit(p14, 6) == "big"
     assert mdl.slug("Qwen3-8B Q4_K_M") == "qwen3-8b-q4-k-m"

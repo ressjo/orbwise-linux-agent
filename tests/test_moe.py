@@ -19,7 +19,7 @@ ATTN = int(0.1 * GIB)     # je Schicht: Attention u. Ä. (bleibt auf der GPU)
 EXPERT = int(0.3 * GIB)   # je Schicht drei Experten-Tensoren (up, down, gate) → 0,9 GiB
 
 
-def write_gguf(path, moe: bool = True, ctx: int = 32768):
+def write_gguf(path, moe: bool = True, ctx: int = 32768, table: int = 0):
     """GGUF mit Tensor-Tabelle; die Daten sind „sparse“ (große Datei, kaum Platz auf der Platte)."""
     def s(text):
         b = text.encode()
@@ -31,7 +31,7 @@ def write_gguf(path, moe: bool = True, ctx: int = 32768):
         meta[f"{arch}.expert_count"] = 8
     kvs = [s("general.architecture") + struct.pack("<I", 8) + s(arch)]
     kvs += [s(k) + struct.pack("<II", 4, v) for k, v in meta.items()]
-    tensors, offset = [], 0
+    tensors, offset = ([("per_layer_token_embd.weight", table)] if table else []), 0
     for i in range(LAYERS):
         tensors.append((f"blk.{i}.attn_q.weight", ATTN))
         names = ("ffn_up_exps", "ffn_down_exps", "ffn_gate_exps") if moe else ("ffn_up", "ffn_down", "ffn_gate")
@@ -87,6 +87,32 @@ def test_memory_estimate_counts_experts_in_ram(tmp_path):
     assert full["model_vram"] - moved["model_vram"] == 2 * 3 * EXPERT
     assert moved["model_ram"] == 2 * 3 * EXPERT and full["model_ram"] == 0
     assert moe_layers_of("x --n-cpu-moe 2 -c 8192") == 2 and moe_layers_of("x -c 8192") == 0
+
+
+def test_ngram_table_of_qwen4_needs_no_vram(tmp_path, cfg):
+    """Qwen 4: die N-Gramm-Tabelle (per_layer_token_embd) bleibt im RAM bzw. auf der Platte – sie darf weder den
+    Kontext kleiner machen noch Experten in den RAM drängen."""
+    table = int(3 * GIB)
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    plain = write_gguf(tmp_path / "a" / "M-Q4_K_M.gguf", table=0)
+    qwen4 = write_gguf(tmp_path / "b" / "M-Q4_K_M.gguf", table=table)
+    assert gguf_layout([str(qwen4)])["host"] == table and gguf_layout([str(plain)])["host"] == 0
+    assert llamacpp.pick_moe(qwen4, 32768, vram_gb=6) == llamacpp.pick_moe(plain, 32768, vram_gb=6) == 0
+    assert llamacpp.pick_context(qwen4, 0, 6) == llamacpp.pick_context(plain, 0, 6)
+    a, b = estimate_from_gguf(str(plain), 8192, "x -ngl 99"), estimate_from_gguf(str(qwen4), 8192, "x -ngl 99")
+    assert abs(a["model_vram"] - b["model_vram"]) < 4096 and b["model_host"] == table and b["model_ram"] == 0
+    gpu = {"vram_gb": 6, "gpus": [{"vram_gb": 6}]}
+    assert "--n-cpu-moe" not in llamacpp.make_profile(cfg, "q4", qwen4, None, gpu, 8090)["server"]["command"]
+
+
+def test_ngram_table_in_the_second_part(tmp_path):
+    """Unsloth teilt Qwen 4 in zwei Dateien; die Tabelle steckt im zweiten Teil."""
+    first = write_gguf(tmp_path / "M-UD-IQ4_XS-00001-of-00002.gguf")
+    second = write_gguf(tmp_path / "M-UD-IQ4_XS-00002-of-00002.gguf", table=int(2 * GIB))
+    est = estimate_from_gguf(str(first), 8192, "x -ngl 99")
+    assert est["model_host"] == int(2 * GIB)
+    assert est["model_vram"] == first.stat().st_size + second.stat().st_size - int(2 * GIB)
 
 
 def _router(tmp_path, saved: dict | None = None):
