@@ -27,6 +27,8 @@ All notable changes to this project are documented here. The format follows
   (ignored when still present).
 
 ### Added
+- The line under the chat input shows the whole chat's tokens as
+  `Tokens 787,513 (8,526 new input, 753,468 cached, 25,519 output)`.
 - **Qwen 4 35B-A3B** as a preset (recommended from 24 GB VRAM). Its n-gram table (`per_layer_token_embd`, ~13 GB)
   stays on disk/RAM: context size, `--n-cpu-moe` and the VRAM estimate no longer count it.
   **Models → Performance → N-gram table** loads it fully into RAM (`--load-mode none`, older builds `--no-mmap`)

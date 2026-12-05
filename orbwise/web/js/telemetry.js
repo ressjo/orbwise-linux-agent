@@ -46,7 +46,10 @@ export function renderTokenLine() {
                 `Prompt cache: llama-server keeps ${pc.prompts} already read chats (${pc.tokens} tokens) in RAM – after a chat switch, routine or Telegram it doesn't have to read them again. Uses ${Math.round(pc.mib)} of ${Math.round(pc.limit_mib)} MiB (--cache-ram).`));
   }
   if (u && (u.read || u.written)) {
-    parts.push(L(`Sitzung ${kTok(u.read + u.written)} Token`, `Session ${kTok(u.read + u.written)} tokens`));
+    // Ganze Sitzung (dieser Chat): neu eingelesen + aus dem Cache übernommen + geschrieben
+    const cached = u.cached || 0, total = u.read + cached + u.written;
+    parts.push(L(`Tokens ${num(total)} (${num(u.read)} neue Eingabe, ${num(cached)} Cache, ${num(u.written)} Ausgabe)`,
+                 `Tokens ${num(total)} (${num(u.read)} new input, ${num(cached)} cached, ${num(u.written)} output)`));
     tips.push(L(`Sitzung (dieser Chat): ${u.read} Token gelesen, ${u.written} geschrieben, ${u.cached} aus dem Cache übernommen, ${u.requests} Anfragen ans Modell.`,
                 `Session (this chat): ${u.read} tokens read, ${u.written} written, ${u.cached} reused from the cache, ${u.requests} model requests.`));
   }
